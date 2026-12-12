@@ -1,0 +1,66 @@
+# Build Whisper Easy installer on Windows.
+# Revision: rev A   Date: 2026-12-11
+name: Build Windows installer
+
+on:
+  workflow_dispatch:
+    inputs:
+      model:
+        description: "Whisper model (base is the best fit for older PCs)"
+        default: "base"
+        type: choice
+        options: [tiny, base, small]
+  push:
+    tags: ["v*"]
+
+jobs:
+  build:
+    runs-on: windows-latest
+    env:
+      MODEL_SIZE: ${{ github.event.inputs.model || 'base' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install Python packages
+        run: pip install -r requirements.txt
+
+      - name: Download Whisper model (bundled so the app works offline)
+        shell: pwsh
+        run: |
+          python -c "from huggingface_hub import snapshot_download; snapshot_download('Systran/faster-whisper-$env:MODEL_SIZE', local_dir='model', local_dir_use_symlinks=False)"
+          Get-ChildItem model | Format-Table Name, Length
+          Remove-Item -Recurse -Force model/.cache -ErrorAction SilentlyContinue
+
+      - name: Build the app with PyInstaller
+        shell: pwsh
+        run: |
+          pyinstaller --noconfirm --onedir --windowed --name WhisperEasy `
+            --collect-all faster_whisper --collect-all ctranslate2 `
+            --collect-all av --collect-all tokenizers --collect-all onnxruntime `
+            whisper_easy.py
+
+      - name: Smoke test the built app (starts, loads model, transcribes 1s of silence)
+        shell: pwsh
+        run: |
+          python -c "import wave,struct; w=wave.open('silence.wav','w'); w.setnchannels(1); w.setsampwidth(2); w.setframerate(16000); w.writeframes(struct.pack('<h',0)*16000); w.close()"
+          Copy-Item -Recurse model dist/WhisperEasy/model
+          python smoke_test.py silence.wav model
+
+      - name: Make installer
+        shell: pwsh
+        run: |
+          Remove-Item -Recurse -Force dist/WhisperEasy/model
+          if (-not (Get-Command iscc -ErrorAction SilentlyContinue)) { choco install innosetup -y --no-progress }
+          $iscc = (Get-Command iscc -ErrorAction SilentlyContinue).Source
+          if (-not $iscc) { $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" }
+          & $iscc installer.iss
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: WhisperEasy-Setup
+          path: installer_output/WhisperEasy-Setup.exe
