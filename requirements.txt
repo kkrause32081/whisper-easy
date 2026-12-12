@@ -1,3 +1,7 @@
+# Revision: rev B   Date: 2026-12-11
+# rev B: added requests (faster-whisper imports it but does not declare it)
+#        and pinned huggingface_hub below 1.0 (newer versions no longer pull in requests)
 faster-whisper==1.1.1
 pyinstaller>=6.6
-huggingface_hub
+huggingface_hub<1.0
+requests
